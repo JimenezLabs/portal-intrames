@@ -1,0 +1,70 @@
+<!doctype html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="robots" content="noindex, nofollow, noarchive">
+<meta name="referrer" content="no-referrer">
+<title>Ingreso</title>
+<!-- Página pública: solo el ingreso. No lleva datos, ni el modelo, ni claves privadas. Todo eso se descarga del espacio
+     privado de Supabase después de iniciar sesión, y Supabase revisa el permiso en cada pedido. -->
+<style>
+*{box-sizing:border-box}body{margin:0;min-height:100vh;display:grid;place-items:center;background:#06255B;font-family:Arial,sans-serif;color:#06255B;padding:20px}
+form{background:#fff;border-radius:14px;padding:30px;width:100%;max-width:380px;display:grid;gap:14px;border-top:6px solid #4B9D45}
+h1{font-size:22px;margin:0 0 4px}label{display:grid;gap:6px;font-size:14px;font-weight:bold}
+input{font:inherit;font-weight:normal;padding:11px 12px;border:1px solid #9aa7bd;border-radius:8px;width:100%}
+button{font:inherit;font-weight:bold;padding:12px;border:0;border-radius:8px;background:#357a30;color:#fff;cursor:pointer}
+button:disabled{opacity:.6;cursor:default}input:focus-visible,button:focus-visible{outline:3px solid #7db8e8;outline-offset:2px}
+#estado{margin:0;font-size:14px;min-height:20px;line-height:1.4}#estado.mal{color:#a52a12}
+</style>
+</head>
+<body>
+<form id="f">
+  <h1>Ingreso</h1>
+  <label>Correo<input id="correo" type="email" autocomplete="username" required></label>
+  <label>Contraseña<input id="clave" type="password" autocomplete="current-password" required></label>
+  <button id="entrar">Entrar</button>
+  <p id="estado" role="status"></p>
+</form>
+<script src="config.js"></script>
+<script>
+(() => {
+  const { url, llave } = window.NUBE_CONFIG, $ = id => document.getElementById(id);
+  const decir = (t, mal) => { $("estado").textContent = t; $("estado").className = mal ? "mal" : ""; };
+  let ses = null;                       // la sesión vive solo en memoria: al cerrar o recargar hay que ingresar de nuevo
+  async function pedirSesion(tipo, cuerpo) {
+    const r = await fetch(`${url}/auth/v1/token?grant_type=${tipo}`, { method: "POST", headers: { apikey: llave, "content-type": "application/json" }, body: JSON.stringify(cuerpo) });
+    if (!r.ok) throw Object.assign(new Error("sesion"), { estado: r.status });
+    const j = await r.json();
+    ses = { token: j.access_token, renovar: j.refresh_token, vence: Date.now() + (j.expires_in - 120) * 1000 };
+  }
+  let renovando = null;
+  async function token() {
+    if (Date.now() > ses.vence) { renovando ??= pedirSesion("refresh_token", { refresh_token: ses.renovar }).finally(() => renovando = null); await renovando; }
+    return ses.token;
+  }
+  async function salir() {
+    try { await fetch(`${url}/auth/v1/logout?scope=local`, { method: "POST", headers: { apikey: llave, authorization: "Bearer " + ses.token } }); } catch {}
+    location.reload();
+  }
+  async function abrir() {
+    decir("Descargando el modelo …");
+    const r = await fetch(`${url}/storage/v1/object/authenticated/niif9/CR/actual.html.gz`, { cache: "no-store", headers: { apikey: llave, authorization: "Bearer " + await token() } });
+    if (!r.ok) throw Object.assign(new Error("modelo"), { estado: r.status });
+    const html = await new Response(r.body.pipeThrough(new DecompressionStream("gzip"))).text();
+    Object.defineProperty(window, "__NUBE", { value: Object.freeze({ url, llave, token, salir }) });
+    document.open(); document.write(html); document.close();
+  }
+  $("f").onsubmit = async e => {
+    e.preventDefault(); $("entrar").disabled = true; decir("Verificando …");
+    try { await pedirSesion("password", { email: $("correo").value.trim(), password: $("clave").value }); $("clave").value = ""; await abrir(); }
+    catch (x) {
+      decir(x.message === "sesion" ? (x.estado === 429 ? "Demasiados intentos. Esperá unos minutos." : "Correo o contraseña incorrectos.")
+        : x.message === "modelo" ? "Tu usuario no tiene acceso al modelo, o todavía no se ha publicado." : "No se pudo conectar. Revisá tu internet.", true);
+      $("entrar").disabled = false;
+    }
+  };
+})();
+</script>
+</body>
+</html>
