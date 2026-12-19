@@ -11,10 +11,10 @@
 <style>
 *{box-sizing:border-box}body{margin:0;min-height:100vh;display:grid;place-items:center;background:#06255B;font-family:Arial,sans-serif;color:#06255B;padding:20px}
 form{background:#fff;border-radius:14px;padding:30px;width:100%;max-width:380px;display:grid;gap:14px;border-top:6px solid #4B9D45}
-h1{font-size:22px;margin:0 0 4px}label{display:grid;gap:6px;font-size:14px;font-weight:bold}
+h1{font-size:22px;margin:0 0 4px}label[hidden],button[hidden]{display:none!important}label{display:grid;gap:6px;font-size:14px;font-weight:bold}
 input{font:inherit;font-weight:normal;padding:11px 12px;border:1px solid #9aa7bd;border-radius:8px;width:100%}
 button{font:inherit;font-weight:bold;padding:12px;border:0;border-radius:8px;background:#357a30;color:#fff;cursor:pointer}
-button:disabled{opacity:.6;cursor:default}input:focus-visible,button:focus-visible{outline:3px solid #7db8e8;outline-offset:2px}
+#paises{display:grid;grid-template-columns:1fr 1fr;gap:12px}#paises button{background:#fff;color:#06255B;border:1px solid #9aa7bd;padding:14px 10px 10px;display:grid;gap:8px;justify-items:center}#paises button:hover:not(:disabled){border-color:#357a30;background:#f2f8f1}#paises svg{width:100%;max-width:120px;border-radius:4px;box-shadow:0 0 0 1px #0002}#paises:empty{display:none}button:disabled{opacity:.6;cursor:default}input:focus-visible,button:focus-visible{outline:3px solid #7db8e8;outline-offset:2px}
 #estado{margin:0;font-size:14px;min-height:20px;line-height:1.4}#estado.mal{color:#a52a12}
 </style>
 </head>
@@ -24,6 +24,7 @@ button:disabled{opacity:.6;cursor:default}input:focus-visible,button:focus-visib
   <label>Correo<input id="correo" type="email" autocomplete="username" required></label>
   <label>Contraseña<input id="clave" type="password" autocomplete="current-password" required></label>
   <button id="entrar">Entrar</button>
+  <div id="paises"></div>
   <p id="estado" role="status"></p>
 </form>
 <script src="config.js"></script>
@@ -47,23 +48,47 @@ button:disabled{opacity:.6;cursor:default}input:focus-visible,button:focus-visib
     try { await fetch(`${url}/auth/v1/logout?scope=local`, { method: "POST", headers: { apikey: llave, authorization: "Bearer " + ses.token } }); } catch {}
     location.reload();
   }
-  async function abrir() {
+  // Cambiar de país: recarga la página y renueva la sesión una sola vez (la llave de un uso se borra al leerla)
+  async function cambiar() { sessionStorage.setItem("renovar", ses.renovar); location.reload(); }
+  // Banderas dibujadas acá (Windows no muestra las de los emojis) y sin pedir nada a otro sitio
+  const BANDERAS = {
+    CR: '<path fill="#002b7f" d="M0 0h90v60H0z"/><path fill="#fff" d="M0 10h90v40H0z"/><path fill="#ce1126" d="M0 20h90v20H0z"/>',
+    NI: '<path fill="#0067c6" d="M0 0h90v60H0z"/><path fill="#fff" d="M0 20h90v20H0z"/><circle cx="45" cy="30" r="7.6" fill="none" stroke="#c8a64b" stroke-width="1.2"/><path d="M45 24.6l5.2 8.6H39.8z" fill="#8fd0f0" stroke="#c8a64b" stroke-width=".9"/><path d="M41.2 33l2-3 1.8 1.8 1.8-1.8 2 3z" fill="#3a8f3a"/>',
+    PA: '<path fill="#fff" d="M0 0h90v60H0z"/><path fill="#da121a" d="M45 0h45v30H45z"/><path fill="#072357" d="M0 30h45v30H0z"/><polygon fill="#072357" points="22.5,6.5 24.5,12.7 31.1,12.7 25.8,16.6 27.8,22.8 22.5,18.9 17.2,22.8 19.2,16.6 13.9,12.7 20.5,12.7"/><polygon fill="#da121a" points="67.5,36.5 69.5,42.7 76.1,42.7 70.8,46.6 72.8,52.8 67.5,48.9 62.2,52.8 64.2,46.6 58.9,42.7 65.5,42.7"/>',
+    SA: '<path fill="#0f47af" d="M0 0h90v60H0z"/><path fill="#fff" d="M0 20h90v20H0z"/><path d="M39.6 24.4a8 8 0 1 0 10.8 0" fill="none" stroke="#2e8b3d" stroke-width="2"/><path d="M45 25l4.4 7.4h-8.8z" fill="#f4d35e" stroke="#b8902b" stroke-width=".8"/><path d="M42 31.6l3-3 3 3z" fill="#0f47af"/>',
+  };
+  const PAISES = { CR: "Costa Rica", NI: "Nicaragua", PA: "Panamá", SA: "El Salvador" };
+  async function elegir() {       // los países de esta persona; con uno solo, se abre directo
+    const r = await fetch(`${url}/rest/v1/niif9_acceso?select=paises&activo=is.true`, { cache: "no-store", headers: { apikey: llave, authorization: "Bearer " + await token() } });
+    const mios = r.ok ? ((await r.json())[0]?.paises ?? []).filter(p => PAISES[p]) : [];
+    if (!mios.length) throw Object.assign(new Error("modelo"), { estado: 403 });
+    if (mios.length === 1) return abrir(mios[0], false);
+    document.querySelectorAll("#f > label, #entrar").forEach(x => x.hidden = true);
+    document.querySelector("h1").textContent = "Elegí el país"; decir("");
+    $("paises").replaceChildren(...mios.map(p => Object.assign(document.createElement("button"), { type: "button",
+      innerHTML: `<svg viewBox="0 0 90 60" aria-hidden="true">${BANDERAS[p]}</svg><span>${PAISES[p]}</span>`,
+      onclick: async () => { const bs = $("paises").querySelectorAll("button"); bs.forEach(b => b.disabled = true);
+        try { await abrir(p, true); } catch (x) { decir(x.message === "modelo" ? `${PAISES[p]} todavía no se ha publicado.` : "No se pudo conectar. Revisá tu internet.", true); bs.forEach(b => b.disabled = false); } } })));
+  }
+  async function abrir(pais, varios) {
     decir("Descargando el modelo …");
-    const r = await fetch(`${url}/storage/v1/object/authenticated/niif9/CR/actual.html.gz`, { cache: "no-store", headers: { apikey: llave, authorization: "Bearer " + await token() } });
+    const r = await fetch(`${url}/storage/v1/object/authenticated/niif9/${pais}/actual.html.gz`, { cache: "no-store", headers: { apikey: llave, authorization: "Bearer " + await token() } });
     if (!r.ok) throw Object.assign(new Error("modelo"), { estado: r.status });
     const html = await new Response(r.body.pipeThrough(new DecompressionStream("gzip"))).text();
-    Object.defineProperty(window, "__NUBE", { value: Object.freeze({ url, llave, token, salir }) });
+    Object.defineProperty(window, "__NUBE", { value: Object.freeze({ url, llave, token, salir, cambiar: varios ? cambiar : null }) });
     document.open(); document.write(html); document.close();
   }
   $("f").onsubmit = async e => {
     e.preventDefault(); $("entrar").disabled = true; decir("Verificando …");
-    try { await pedirSesion("password", { email: $("correo").value.trim(), password: $("clave").value }); $("clave").value = ""; await abrir(); }
+    try { await pedirSesion("password", { email: $("correo").value.trim(), password: $("clave").value }); $("clave").value = ""; await elegir(); }
     catch (x) {
       decir(x.message === "sesion" ? (x.estado === 429 ? "Demasiados intentos. Esperá unos minutos." : "Correo o contraseña incorrectos.")
         : x.message === "modelo" ? "Tu usuario no tiene acceso al modelo, o todavía no se ha publicado." : "No se pudo conectar. Revisá tu internet.", true);
       $("entrar").disabled = false;
     }
   };
+  const una = sessionStorage.getItem("renovar"); sessionStorage.removeItem("renovar");
+  if (una) { decir("Abriendo …"); pedirSesion("refresh_token", { refresh_token: una }).then(elegir).catch(() => decir("Ingresá de nuevo.", true)); }
 })();
 </script>
 </body>
